@@ -1,20 +1,28 @@
 /* Verbindung zu Firebase (Anmeldung und Daten) Google Drive (Unterlagen) und Google Kalender. Die App selbst steht in index.html.
    Bereiche in der Datenbank:
    urlaubreisen/REISE mit punkte, listen, kosten, fahrzeiten darunter, lesbar für den Haushalt und Eingeladene,
-   haushalte/urlaub für Vorlagen und Personen des Haushalts, urlaubgaeste/KONTO für Vorlagen von Gästen. */
+   haushalte/HAUSHALT für Vorlagen und Personen, der erste Haushalt heißt „urlaub“. Reisen aller anderen Haushalte liegen in
+   freundereisen, urlaubeinladungen holen Leute in die App, urlaubgaeste/KONTO merkt sich den Haushalt und Vorlagen von Gästen. */
 window.UZ = (() => {
-  const FB = 'https://www.gstatic.com/firebasejs/13.5.1/', HAUS = ['haushalte', 'urlaub'], REISE = 'urlaubreisen';
+  const FB = 'https://www.gstatic.com/firebasejs/13.5.1/', ERSTER = 'urlaub', REISE = 'urlaubreisen', FREUNDE = 'freundereisen';
+  /* Haushalt dieses Kontos, leer bei Gästen */
+  let hid = '';
   let fs, au, ap, store, auth, user = null, fertig, gesperrt = false, install = null;
   const da = new Promise(r => fertig = r);
   const merk = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v) } catch { return null } };
 
   /* Einladungslink #einladung=REISE.CODE: merken und sofort aus der Adresse nehmen */
-  let einladung = null, meldung = '';
+  let einladung = null, hausLink = '', meldung = '';
+  /* Einladungen in einen Haushalt: #haushalt=CODE. Im Gerät gemerkt, weil die Anmeldung manchmal in einem anderen Fenster endet */
   try {
-    const m = /^#einladung=(r\w{4,40})\.(\w{20,60})$/.exec(location.hash);
-    if (m) { sessionStorage.setItem('uz-einladung', JSON.stringify([m[1], m[2]])); history.replaceState(null, '', location.pathname) }
+    const m = /^#einladung=(r\w{4,40})\.(\w{20,60})(\.f)?$/.exec(location.hash), h = /^#haushalt=(\w{20,60})$/.exec(location.hash);
+    if (m) sessionStorage.setItem('uz-einladung', JSON.stringify([m[1], m[2], m[3] ? FREUNDE : REISE]));
+    if (h) localStorage.setItem('uz-haushalt', JSON.stringify([h[1], Date.now()]));
+    if (m || h) history.replaceState(null, '', location.pathname);
     einladung = JSON.parse(sessionStorage.getItem('uz-einladung'));
+    const l = JSON.parse(localStorage.getItem('uz-haushalt')); if (l && l[1] > Date.now() - 36e5) hausLink = l[0];
   } catch { }
+  const linkWeg = () => { hausLink = ''; try { localStorage.removeItem('uz-haushalt') } catch { } };
 
   /* Rückkehr von Google nach dem Verbinden: Das Ergebnis steht hinter dem # und kommt sofort aus der Adresse heraus */
   let rueck = null;
@@ -29,12 +37,19 @@ window.UZ = (() => {
   /* ---------- Anmeldeseite ---------- */
   const box = document.createElement('div');
   box.id = 'uz-tor';
-  box.innerHTML = `<style>#uz-tor{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:24px;background:var(--bg);text-align:center;overflow:auto}#uz-tor>div{display:grid;gap:18px;justify-items:center;max-width:360px}#uz-tor img{width:112px;height:112px;border-radius:28px;box-shadow:var(--up)}#uz-tor .btn{min-height:52px;padding:10px 26px;border-radius:26px}#uz-tor button:disabled{opacity:.6}</style><div><img src="icon-192.png" alt=""><h1>Urlaubszettel</h1><p id="uz-t" role="status"></p><button type="button" class="btn p" id="uz-b" hidden>Mit Google anmelden</button></div>`;
+  box.innerHTML = `<style>#uz-tor{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:24px;background:var(--bg);text-align:center;overflow:auto}#uz-tor>div{display:grid;gap:18px;justify-items:center;max-width:360px}#uz-tor img{width:112px;height:112px;border-radius:28px;box-shadow:var(--up)}#uz-tor .btn{min-height:52px;padding:10px 26px;border-radius:26px}#uz-tor button:disabled{opacity:.6}#uz-tor [hidden]{display:none!important}</style><div><img src="icon-192.png" alt=""><h1>Urlaubszettel</h1><p id="uz-t" role="status"></p><form id="uz-f" hidden style="display:grid;gap:12px;width:100%"><input id="uz-i" maxlength="60" autocomplete="off"><button class="btn p" id="uz-ja"></button><button type="button" class="btn" id="uz-nein"></button></form><button type="button" class="btn p" id="uz-b" hidden>Mit Google anmelden</button></div>`;
   const el = id => box.querySelector('#' + id);
   function tor(text, knopf) {
     if (text) document.querySelectorAll('dialog[open]').forEach(d => d.close());
-    box.hidden = !text; el('uz-t').textContent = text || ''; el('uz-b').hidden = !knopf; el('uz-b').textContent = knopf || '';
+    box.hidden = !text; el('uz-f').hidden = true; el('uz-t').textContent = text || ''; el('uz-b').hidden = !knopf; el('uz-b').textContent = knopf || '';
   }
+  /* Frage auf der Anmeldeseite. Ergebnis: Text des Feldes (oder true), false beim zweiten Knopf */
+  const wahl = (text, { feld = '', wert = '', ja, nein = '' }) => new Promise(ok => {
+    tor(text); const i = el('uz-i'); el('uz-f').hidden = false; i.hidden = !feld; i.value = wert; i.setAttribute('aria-label', feld); i.placeholder = feld;
+    el('uz-ja').textContent = ja; el('uz-nein').textContent = nein; el('uz-nein').hidden = !nein;
+    el('uz-f').onsubmit = e => { e.preventDefault(); if (feld && !i.value.trim()) return i.focus(); ok(feld ? i.value.trim() : true); tor('Einen Moment …') };
+    el('uz-nein').onclick = () => { ok(false); tor('Einen Moment …') };
+  });
   el('uz-b').onclick = async () => {
     const b = el('uz-b'), mail = merk('uz-mail'); b.disabled = true;
     try {
@@ -69,35 +84,67 @@ window.UZ = (() => {
     auth = au.getAuth(A); auth.languageCode = 'de';
     au.onAuthStateChanged(auth, u => {
       const vorher = user; user = u;
-      if (!u) { if (!gesperrt) tor(einladung ? 'Du bist zu einer Reise eingeladen. Melde dich mit deinem Google-Konto an, um mitzuplanen.' : 'Melde dich an, um eure Reisen zu sehen.', 'Mit Google anmelden'); return }
+      if (!u) { if (!gesperrt) tor(hausLink ? 'Du bist zum Urlaubszettel eingeladen. Melde dich mit deinem Google-Konto an.' : einladung ? 'Du bist zu einer Reise eingeladen. Melde dich mit deinem Google-Konto an, um mitzuplanen.' : 'Melde dich an, um eure Reisen zu sehen.', 'Mit Google anmelden'); return }
       if (gesperrt || (vorher && vorher.uid !== u.uid)) return location.reload();
       merk('uz-mail', u.email || ''); if (vorher) return; tor('Einen Moment …'); anfang().then(() => { if (!gesperrt) { tor(''); fertig() } });
     });
   }
   const zu = () => { gesperrt = true; tor(`${user?.email || 'Dieses Konto'} hat keinen Zugriff. Prüfe, ob es das richtige Konto ist. Für Gäste müssen die Regeln für den Urlaubszettel in Firebase eingetragen sein.`, 'Anderes Konto wählen') };
   /* Haushalt oder Gast? Das entscheidet allein der Server: Gäste dürfen den Haushaltsbereich nicht lesen */
-  let rolle = null;
+  let rolle = null; const NEIN = e => e?.code === 'permission-denied', d0 = (...p) => fs.doc(store, ...p), merkHaus = () => d0('urlaubgaeste', user.uid, 'einstellungen', 'haushalt');
+  /* Ergebnis: Haushalt, 'gast' oder null ohne Netz */
   async function fragen() {
     for (let n = 0; n < 2; n++) {
-      try { await fs.getDocFromServer(fs.doc(store, ...HAUS, 'einstellungen', 'personen')); return 'haus' }
-      catch (e) { if (e?.code !== 'permission-denied') return null; if (!n) await user.getIdToken(true).catch(() => { }) }
+      try { await fs.getDocFromServer(d0('haushalte', ERSTER, 'einstellungen', 'personen')); return ERSTER }
+      catch (e) { if (!NEIN(e)) return null; if (!n) await user.getIdToken(true).catch(() => { }) }
     }
+    try {
+      const h = (await fs.getDocFromServer(merkHaus())).data()?.id;
+      if (h && (await fs.getDocFromServer(d0('haushalte', h, 'mitglieder', user.uid))).exists()) return h;
+    } catch (e) { if (!NEIN(e)) return null }
     return 'gast';
   }
+  const setz = h => { hid = h === 'gast' ? '' : h; rolle = hid ? 'haus' : 'gast'; merk('uz-rolle-' + user.uid, h) };
   async function anfang() {
-    const key = 'uz-rolle-' + user.uid; rolle = merk(key);
-    if (rolle) fragen().then(n => { if (n && n !== rolle) { merk(key, n); location.reload() } });
-    else for (;;) { rolle = await fragen(); if (rolle) { merk(key, rolle); break } tor('Beim ersten Mal braucht die App Internet. Sobald du Netz hast, geht es weiter.'); await new Promise(r => setTimeout(r, 5000)) }
+    /* „haus“ stammt aus der Zeit, als es nur einen Haushalt gab */
+    let h = merk('uz-rolle-' + user.uid); if (h === 'haus') h = ERSTER;
+    if (h) { setz(h); if (!hausLink) fragen().then(n => { if (n && n !== h) { setz(n); location.reload() } }) }
+    else for (;;) { h = await fragen(); if (h) { setz(h); break } tor('Beim ersten Mal braucht die App Internet. Sobald du Netz hast, geht es weiter.'); await new Promise(r => setTimeout(r, 5000)) }
+    if (hausLink) await beitreten();
     if (einladung) {
-      const [r, beitritt] = einladung;
-      try { if (rolle === 'gast') await fs.updateDoc(fs.doc(store, REISE, r), { mitglieder: fs.arrayUnion(user.email), beitritt }); location.hash = '#' + r + '-plan' }
-      catch (e) { meldung = e?.code === 'permission-denied' || e?.code === 'not-found' ? 'Diese Einladung gilt nicht mehr. Bitte lass dir einen neuen Link schicken.' : 'Der Beitritt hat nicht geklappt. Öffne den Link noch einmal, wenn du Netz hast.' }
+      const [r, beitritt, wo] = einladung, o = d0(wo || REISE, r);
+      const schon = async () => { if (wo !== FREUNDE) return hid === ERSTER; try { const d = (await fs.getDocFromServer(o)).data(); return !!hid && d?.haus === hid } catch { return false } };
+      try { if (!await schon()) await fs.updateDoc(o, { mitglieder: fs.arrayUnion(user.email), beitritt }); location.hash = '#' + r + '-plan' }
+      catch (e) { meldung = NEIN(e) || e?.code === 'not-found' ? 'Diese Einladung gilt nicht mehr. Bitte lass dir einen neuen Link schicken.' : 'Der Beitritt hat nicht geklappt. Öffne den Link noch einmal, wenn du Netz hast.' }
       einladung = null; try { sessionStorage.removeItem('uz-einladung') } catch { }
     }
   }
+  /* Einladung in die App einlösen: eigener Haushalt (art „neu“) oder ein bestehender (art „haushalt“) */
+  async function beitreten() {
+    const c = hausLink; let x;
+    try { x = (await fs.getDocFromServer(d0('urlaubeinladungen', c))).data() } catch (e) { if (!NEIN(e)) { meldung = 'Für die Einladung brauchst du Internet. Öffne den Link später noch einmal.'; return } }
+    linkWeg(); if (x?.genutzt === user.uid && hid) return;
+    const f = !x ? 'Diese Einladung gibt es nicht mehr.' : x.genutzt ? 'Diese Einladung wurde schon benutzt. Lass dir eine neue schicken.' : x.bis < Date.now() ? 'Diese Einladung ist abgelaufen. Lass dir eine neue schicken.'
+      : hid && x.haus === hid ? 'Du gehörst schon zu diesem Haushalt.' : hid ? 'Du hast schon einen Haushalt. Die Einladung bleibt für jemand anderen gültig.' : '';
+    if (f) { meldung = f; return }
+    const vor = String(user.displayName || '').split(' ')[0], neu = x.art === 'neu';
+    const a = await wahl(neu ? 'Willkommen! Du bekommst einen eigenen Haushalt mit eigenen Reisen. Wie soll er heißen?' : `${x.vonName || 'Jemand'} lädt dich in den Haushalt „${x.name || 'Urlaubszettel'}“ ein. Ihr seht und ändert dann dieselben Reisen, Packlisten und Kosten.`,
+      neu ? { feld: 'Name des Haushalts', wert: vor ? 'Haushalt ' + vor : '', ja: 'Loslegen', nein: 'Jetzt nicht' } : { ja: 'Beitreten', nein: 'Nicht beitreten' });
+    if (!a) return;
+    const h = neu ? zufall() : x.haus, b = fs.writeBatch(store);
+    b.update(d0('urlaubeinladungen', c), { genutzt: user.uid, haus: h });
+    if (neu) b.set(d0('haushalte', h), { name: a, inhaber: user.uid, code: c, t: Date.now() });
+    b.set(d0('haushalte', h, 'mitglieder', user.uid), { name: user.displayName || user.email, mail: user.email, code: c, t: Date.now() });
+    b.set(merkHaus(), { id: h });
+    try { await b.commit() } catch (e) { meldung = 'Das Beitreten hat nicht geklappt. Öffne den Link noch einmal, wenn du Netz hast.'; return }
+    /* Wer vorher Gast war, nimmt eigene Vorlagen und Personen mit */
+    if (neu) try { for (const q of ['listen', 'einstellungen']) for (const d of (await fs.getDocs(fs.collection(store, 'urlaubgaeste', user.uid, q))).docs) if (d.id !== 'haushalt') await fs.setDoc(d0('haushalte', h, q, d.id), d.data()) } catch { }
+    setz(h); meldung = neu ? 'Dein Haushalt ist angelegt' : 'Du gehörst jetzt dazu';
+  }
+  const zufall = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 
   /* ---------- Daten: gleiche Form wie in der Claude-Version ---------- */
-  const pfad = p => fs.doc(store, ...(rolle === 'haus' ? HAUS : ['urlaubgaeste', user.uid]), ...p.split('/'));
+  const pfad = p => fs.doc(store, ...(hid ? ['haushalte', hid] : ['urlaubgaeste', user.uid]), ...p.split('/'));
   /* Unterwegs fehlt oft das Netz: Änderungen landen sofort in der Kopie im Gerät und gehen später von selbst hinaus */
   const schreib = f => async (...a) => { const p = f(...a); if (!navigator.onLine) { p.catch(() => { }); return } return Promise.race([p, new Promise(r => setTimeout(r, 4000))]) };
   function horch(ziel, form, ok, no) {
@@ -112,7 +159,7 @@ window.UZ = (() => {
   const meta = s => ({ fromCache: s.metadata.fromCache }), eins = d => ({ id: d.id, exists: d.exists(), data: () => d.data(), metadata: meta(d) });
   const liste = s => ({ metadata: meta(s), docs: s.docs.map(eins) });
   /* Reisen liegen einzeln, damit man sie einzeln teilen kann. Für die App sieht es aus wie je eine große Sammlung */
-  const TEILE = ['punkte', 'listen', 'kosten', 'fahrzeiten'], GESCHUETZT = ['mitglieder', 'einladung', 'leitung', 'beitritt'];
+  const TEILE = ['punkte', 'listen', 'kosten', 'fahrzeiten'], GESCHUETZT = ['mitglieder', 'einladung', 'leitung', 'beitritt', 'haus'];
   const punkteFrisch = new Set(), reisen = new Map(), lager = Object.fromEntries(TEILE.map(c => [c, new Map()])), hoerer = {}; let reisenFrisch = false, reisenDa = false, laeuft = false, vorl = null;
   const dok = (id, d) => ({ id, exists: true, data: () => d }), melde = c => {
     if (!hoerer[c]) return;
@@ -120,24 +167,36 @@ window.UZ = (() => {
     if (!reisenDa || [...reisen.keys()].some(r => !lager[c].has(r)) || (c === 'listen' && !vorl)) return;
     hoerer[c][0]({ docs: [...(c === 'listen' ? vorl : []), ...[...lager[c].values()].flatMap(m => [...m].map(([id, d]) => dok(id, d)))] });
   };
+  /* Wo liegt eine Reise? Neue kommen dorthin, wo der eigene Haushalt seine hat */
+  const wo = r => reisen.get(r)?.wo || (hid === ERSTER ? REISE : FREUNDE);
+  /* Eigene Reisen des Haushalts und solche, zu denen man eingeladen ist, kommen aus verschiedenen Abfragen und werden hier vereint */
   function reisenLos() {
-    if (laeuft) return; laeuft = true; const C = fs.collection(store, REISE);
-    horch(() => rolle === 'haus' ? C : fs.query(C, fs.where('mitglieder', 'array-contains', user.email)), liste, s => {
-      if (!s.metadata.fromCache) reisenFrisch = true;
-      const jetzt = new Set(s.docs.map(d => d.id));
+    if (laeuft) return; laeuft = true;
+    const C = c => fs.collection(store, c), gast = c => ({ wo: c, q: () => fs.query(C(c), fs.where('mitglieder', 'array-contains', user.email)) });
+    const Q = hid === ERSTER ? [{ wo: REISE, eigen: true, q: () => C(REISE) }, gast(FREUNDE)]
+      : [...(hid ? [{ wo: FREUNDE, eigen: true, q: () => fs.query(C(FREUNDE), fs.where('haus', '==', hid)) }] : []), gast(REISE), gast(FREUNDE)];
+    const vereinen = () => {
+      if (Q.some(x => !x.l)) return;
+      reisenFrisch = Q.every(x => x.frisch);
+      const jetzt = new Map(); for (const x of Q) for (const [id, d] of x.l) if (!jetzt.has(id)) jetzt.set(id, [d, x]);
       for (const [id, r] of reisen) if (!jetzt.has(id)) { r.ab.forEach(f => f()); reisen.delete(id); for (const c of TEILE) lager[c].delete(id) }
-      for (const d of s.docs) {
-        const alt = reisen.get(d.id); if (alt) { alt.d = d.data(); continue }
-        reisen.set(d.id, { d: d.data(), ab: TEILE.map(c => horch(() => fs.collection(store, REISE, d.id, c), liste, q => { if (!reisen.has(d.id)) return; if (c === 'punkte' && !q.metadata.fromCache) punkteFrisch.add(d.id); lager[c].set(d.id, new Map(q.docs.map(x => [x.id, x.data()]))); melde(c) }, () => { if (reisen.has(d.id) && !lager[c].has(d.id)) { lager[c].set(d.id, new Map()); melde(c) } })) });
+      for (const [id, [d, x]] of jetzt) {
+        const alt = reisen.get(id); if (alt) { alt.d = d; alt.eigen = !!x.eigen; continue }
+        reisen.set(id, { d, wo: x.wo, eigen: !!x.eigen, ab: TEILE.map(c => horch(() => fs.collection(store, x.wo, id, c), liste, q => { if (!reisen.has(id)) return; if (c === 'punkte' && !q.metadata.fromCache) punkteFrisch.add(id); lager[c].set(id, new Map(q.docs.map(y => [y.id, y.data()]))); melde(c) }, () => { if (reisen.has(id) && !lager[c].has(id)) { lager[c].set(id, new Map()); melde(c) } })) });
       }
       reisenDa = true; melde('reisen'); TEILE.forEach(melde);
-    }, e => { if (e?.code === 'permission-denied') zu(); hoerer.reisen?.[1]?.(e) });
+    };
+    /* Ohne die neuesten Regeln in Firebase ist freundereisen gesperrt. Dann geht es mit den übrigen Reisen weiter */
+    Q.forEach((x, n) => horch(x.q, liste, s => { x.l = new Map(s.docs.map(d => [d.id, d.data()])); if (!s.metadata.fromCache) x.frisch = true; vereinen() }, e => {
+      if (n) { x.l = new Map(); x.frisch = true; return vereinen() }
+      if (NEIN(e)) zu(); hoerer.reisen?.[1]?.(e);
+    }));
   }
   function ortVon(p, d) {
-    const [c, id] = p.split('/'); if (c === 'reisen') return fs.doc(store, REISE, id);
+    const [c, id] = p.split('/'); if (c === 'reisen') return fs.doc(store, wo(id), id);
     if (!TEILE.includes(c)) return pfad(p);
     const r = c === 'fahrzeiten' ? id : d?.reise || [...lager[c]].find(([, m]) => m.has(id))?.[0];
-    if (r) return fs.doc(store, REISE, r, c, id); if (c === 'listen') return pfad(p); throw { code: 'not-found' };
+    if (r) return fs.doc(store, wo(r), r, c, id); if (c === 'listen') return pfad(p); throw { code: 'not-found' };
   }
   const db = {
     doc: p => ({
@@ -146,7 +205,7 @@ window.UZ = (() => {
           const alt = reisen.get(id)?.d;
           /* Bestehende Reise: Wer dabei ist, bleibt unberührt, auch wenn die Änderung erst später hinausgeht */
           if (alt) { const n = {}; for (const k of new Set([...Object.keys(alt), ...Object.keys(d)])) if (!GESCHUETZT.includes(k)) n[k] = d[k] === undefined ? fs.deleteField() : d[k]; return fs.setDoc(o, n, { mergeFields: Object.keys(n) }) }
-          d = { ...d, mitglieder: d.mitglieder || [], einladung: '', leitung: [...new Set([user.email, ...konten])] }; delete d.beitritt;
+          d = { ...d, mitglieder: d.mitglieder || [], einladung: '', leitung: [...new Set([user.email, ...konten])] }; delete d.beitritt; delete d.haus; if (hid !== ERSTER) d.haus = hid;
         }
         return fs.setDoc(o, d) }),
       update: schreib(async d => fs.setDoc(ortVon(p, d), d, { merge: true })), delete: schreib(async () => fs.deleteDoc(ortVon(p))),
@@ -158,7 +217,7 @@ window.UZ = (() => {
     } })
   };
   /* Fotos: klein gerechnet in Firebase, damit alle in der Reise sie sofort sehen. Geladen wird nur, was gerade gezeigt wird */
-  const fotos = new Map(), fotoDoc = (r, id) => fs.doc(store, REISE, r, 'bilder', id);
+  const fotos = new Map(), fotoDoc = (r, id) => fs.doc(store, wo(r), r, 'bilder', id);
   const bilder = {
     speichern: async (r, blob) => {
       const id = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), b = new Uint8Array(await blob.arrayBuffer());
@@ -171,15 +230,50 @@ window.UZ = (() => {
     weg: (r, id) => fs.deleteDoc(fotoDoc(r, id))
   };
   /* Einladen darf nur der Haushalt, prüfen tun es die Regeln in Firebase */
-  const reiseDoc = r => fs.doc(store, REISE, r), netz = async p => { if (!navigator.onLine) throw { code: 'unavailable' }; return p() };
+  const reiseDoc = r => fs.doc(store, wo(r), r), netz = async p => { if (!navigator.onLine) throw { code: 'unavailable' }; return p() };
   const einladen = {
-    link: r => { const c = reisen.get(r)?.d.einladung; return c ? location.origin + location.pathname + '#einladung=' + r + '.' + c : '' },
-    an: r => netz(() => fs.updateDoc(reiseDoc(r), { einladung: [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('') })),
+    link: r => { const c = reisen.get(r)?.d.einladung; return c ? location.origin + location.pathname + '#einladung=' + r + '.' + c + (wo(r) === FREUNDE ? '.f' : '') : '' },
+    an: r => netz(() => fs.updateDoc(reiseDoc(r), { einladung: zufall() })),
     aus: r => netz(() => fs.updateDoc(reiseDoc(r), { einladung: '' })),
     /* Der alte Link soll danach nicht mehr funktionieren */
     raus: (r, mail) => netz(() => fs.updateDoc(reiseDoc(r), { mitglieder: fs.arrayRemove(mail), einladung: '' })),
     verlassen: r => netz(() => fs.updateDoc(reiseDoc(r), { mitglieder: fs.arrayRemove(user.email) }))
   };
+  /* ---------- Haushalt und Einladungen in die App ----------
+     Neue Leute holt nur die erste Adresse aus den Regeln herein. Ihre Reisen sieht sie dabei nicht. */
+  const alles = async (...p) => (await fs.getDocsFromServer(fs.collection(store, ...p))).docs.map(d => ({ id: d.id, ...d.data() }));
+  const haushalt = {
+    get id() { return hid }, get ich() { return user?.uid },
+    stand: () => netz(async () => {
+      /* Mit den alten Regeln darf der erste Haushalt alles lesen, auch diesen erfundenen Ort */
+      let alt = false; if (hid === ERSTER) try { await fs.getDocFromServer(d0('urlaubregeln', 'probe')); alt = true } catch (e) { if (!NEIN(e)) throw e }
+      if (alt) return { alt };
+      let offen = null; if (hid === ERSTER) try { offen = await alles('urlaubeinladungen') } catch (e) { if (!NEIN(e)) throw e }
+      const h = (await fs.getDocFromServer(d0('haushalte', hid))).data() || {}, personen = await alles('haushalte', hid, 'mitglieder');
+      const r = { name: h.name || 'Unser Haushalt', personen, chef: !!offen, inhaber: h.inhaber === user.uid, fest: hid === ERSTER && !!personen.find(p => p.id === user.uid)?.fest };
+      if (offen) {
+        r.offen = offen.filter(x => !x.genutzt && x.bis > Date.now());
+        r.andere = await Promise.all((await alles('haushalte')).filter(x => x.id !== hid).map(async x => ({ ...x, personen: await alles('haushalte', x.id, 'mitglieder') })));
+      }
+      return r;
+    }),
+    /* art: „neu“ für einen eigenen Haushalt, „haushalt“ für den Haushalt h */
+    einladen: (art, h, name) => netz(async () => {
+      const c = zufall(); await fs.setDoc(d0('urlaubeinladungen', c), { art, von: user.uid, vonName: String(user.displayName || '').split(' ')[0], name: name || '', genutzt: '', bis: Date.now() + 12096e5, ...(art === 'neu' ? {} : { haus: h }) });
+      return haushalt.link(c);
+    }),
+    link: c => location.origin + location.pathname + '#haushalt=' + c,
+    zurueck: c => netz(() => fs.deleteDoc(d0('urlaubeinladungen', c))),
+    name: n => netz(() => fs.updateDoc(d0('haushalte', hid), { name: n })),
+    raus: (h, uid) => netz(() => fs.deleteDoc(d0('haushalte', h, 'mitglieder', uid))),
+    verlassen: () => netz(async () => { await fs.deleteDoc(d0('haushalte', hid, 'mitglieder', user.uid)); merk('uz-rolle-' + user.uid, 'gast'); location.replace(location.pathname); location.reload() })
+  };
+  /* Der erste Haushalt trägt sich selbst ein, damit sein Name und seine Personen zu sehen sind */
+  da.then(async () => { if (hid !== ERSTER || !navigator.onLine) return; try {
+    const h = d0('haushalte', ERSTER), m = d0('haushalte', ERSTER, 'mitglieder', user.uid);
+    if (!(await fs.getDocFromServer(m)).exists()) await fs.setDoc(m, { name: user.displayName || user.email, mail: user.email, fest: true, t: Date.now() });
+    if (!(await fs.getDocFromServer(h)).exists()) await fs.setDoc(h, { name: 'Unser Haushalt', t: Date.now() });
+  } catch { } });
   const downloads = { save: async ({ filename, data }) => {
     const u = URL.createObjectURL(new Blob([data], { type: 'application/json' })), a = document.createElement('a');
     a.href = u; a.download = filename; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
@@ -189,8 +283,8 @@ window.UZ = (() => {
      Das Konto für Drive und Kalender darf ein anderes sein als das der Anmeldung. Darum läuft die Erlaubnis über eine
      zweite, kurzlebige Anmeldung, die die eigentliche nicht berührt. Sie gilt etwa eine Stunde und nur in diesem Fenster.
      Der Haushalt nutzt stattdessen die Cloudflare-Verbindung aus config.js, damit bleibt die Erlaubnis dauerhaft: Verschlüsselt
-     liegt sie unter zugang/, und nur der Worker kann daraus kurze Zugänge machen. Gäste verbinden ihr Drive weiter stündlich. */
-  const SERVER = String(window.UZ_SERVER || '').trim().replace(/\/+$/, ''), dauer = () => !!SERVER && rolle === 'haus';
+     liegt sie unter zugang/, und nur der Worker kann daraus kurze Zugänge machen. Gäste und andere Haushalte verbinden ihr Drive weiter stündlich. */
+  const SERVER = String(window.UZ_SERVER || '').trim().replace(/\/+$/, ''), dauer = () => !!SERVER && hid === ERSTER;
   async function server(weg, daten) {
     let a; try { a = await fetch(SERVER + weg, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await user.getIdToken() }, body: JSON.stringify(daten) }) } catch { throw fehler('netz') }
     const j = await a.json().catch(() => ({})); if (!a.ok) throw fehler(j.f || 'server-' + a.status); return j;
@@ -340,7 +434,9 @@ window.UZ = (() => {
   document.body.append(box); tor('Einen Moment …'); start();
   return {
     use: async n => { if (n === 'db') { await da; return db } return n === 'downloads' ? downloads : null },
-    karten: true, drive, kalender, rueckkehr, set beiZugang(f) { beiZugang = f }, get frisch() { return reisenFrisch && [...reisen.keys()].every(r => punkteFrisch.has(r)) }, bilder, einladen, get gast() { return rolle === 'gast' }, get meldung() { return meldung }, abmelden, get mail() { return user?.email || '' }, get installierbar() { return !!install },
+    karten: true, drive, kalender, rueckkehr, set beiZugang(f) { beiZugang = f }, get frisch() { return reisenFrisch && [...reisen.keys()].every(r => punkteFrisch.has(r)) }, bilder, einladen, get haushalt() { return hid ? haushalt : null },
+    /* Reise eines anderen Haushalts, zu der man nur eingeladen ist */
+    fremd: r => rolle === 'gast' || reisen.get(r)?.eigen === false, get gast() { return rolle === 'gast' }, get meldung() { return meldung }, abmelden, get mail() { return user?.email || '' }, get installierbar() { return !!install },
     installieren: async () => { const i = install; install = null; await i?.prompt() }
   };
 })();

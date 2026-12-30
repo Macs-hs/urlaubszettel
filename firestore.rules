@@ -1,30 +1,86 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // ===== Haushalt: sieht und ändert alles =====
+    // Nur diese beiden Adressen anpassen, kleingeschrieben.
     // Die echten Adressen nur in der Firebase-Konsole eintragen, nicht hier: Diese Datei ist öffentlich.
-    function haus() {
-      return request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email in ['ADRESSE-1@gmail.com', 'ADRESSE-2@gmail.com'];
-    }
-    match /{document=**} {
-      allow read, write: if haus();
-    }
+    function chef() { return konto() && mail() == 'ADRESSE-1@gmail.com'; }      // darf als Einziger Leute in die App holen
+    function partner() { return konto() && mail() == 'ADRESSE-2@gmail.com'; }   // gehört zum ersten Haushalt
 
-    // ===== Urlaubszettel: Eingeladene sehen nur ihre Reisen =====
+    // Ab hier nichts ändern
     function konto() { return request.auth != null && request.auth.token.email_verified == true; }
     function mail() { return request.auth.token.email; }
+    function ich() { return request.auth.uid; }
+    function wir() { return chef() || partner(); }
+    function neu() { return request.resource.data; }
+    function jetzt() { return request.time.toMillis(); }
+    function geaendert() { return neu().diff(resource.data).affectedKeys(); }
 
-    match /urlaubreisen/{reise} {
-      function neu() { return request.resource.data; }
-      function geaendert() { return neu().diff(resource.data).affectedKeys(); }
+    // Gehört das Konto zu diesem Haushalt? Der erste heißt „urlaub“
+    function drin(h) {
+      return (h == 'urlaub' && wir())
+        || (konto() && exists(/databases/$(database)/documents/haushalte/$(h)/mitglieder/$(ich())));
+    }
+    // Haushalt, den sich das Konto gemerkt hat. Zählt nur zusammen mit drin()
+    function meins() { return get(/databases/$(database)/documents/urlaubgaeste/$(ich())/einstellungen/haushalt).data.id; }
 
-      allow read: if konto() && mail() in resource.data.mitglieder;
-      allow update: if konto() && (
-        // Wer dabei ist, darf die Reise planen, aber nicht bestimmen, wer noch dabei ist
-        (mail() in resource.data.mitglieder && !geaendert().hasAny(['mitglieder', 'einladung', 'leitung', 'beitritt']))
+    // ===== Einladungen in die App =====
+    // Einladung c: noch gültig, noch nicht benutzt und in diesem Schritt von mir eingelöst
+    function einladung(c) { return get(/databases/$(database)/documents/urlaubeinladungen/$(c)).data; }
+    function danach(c) { return getAfter(/databases/$(database)/documents/urlaubeinladungen/$(c)).data; }
+    function gueltig(c) { return einladung(c).genutzt == '' && einladung(c).bis > jetzt() && danach(c).genutzt == ich(); }
+
+    match /urlaubeinladungen/{c} {
+      allow get: if konto();
+      allow list, delete: if chef();
+      allow create: if chef() && c.size() >= 20 && neu().von == ich() && neu().genutzt == ''
+        && neu().bis <= jetzt() + 1300000000
+        && (neu().art == 'neu' || (neu().art == 'haushalt' && neu().haus is string));
+      allow update: if konto() && resource.data.genutzt == '' && resource.data.bis > jetzt()
+        && neu().genutzt == ich() && geaendert().hasOnly(['genutzt', 'haus'])
+        && (resource.data.art == 'neu' || neu().haus == resource.data.haus);
+    }
+
+    // ===== Haushalte: Vorlagen, Personen, Einstellungen =====
+    match /haushalte/{h} {
+      allow get: if chef() || drin(h);
+      allow list: if chef();
+      allow create: if (h == 'urlaub' && wir())
+        || (konto() && h != 'urlaub' && h.size() >= 20 && neu().inhaber == ich()
+          && gueltig(neu().code) && einladung(neu().code).art == 'neu' && danach(neu().code).haus == h);
+      allow update: if drin(h) && geaendert().hasOnly(['name']) && neu().name.size() <= 60;
+
+      // Wer dazugehört. Hinein kommt man nur mit einer gültigen Einladung
+      match /mitglieder/{uid} {
+        allow get: if (konto() && uid == ich()) || drin(h) || chef();
+        allow list: if drin(h) || chef();
+        allow create: if konto() && uid == ich() && ((h == 'urlaub' && wir())
+          || (gueltig(neu().code) && danach(neu().code).haus == h
+            && (einladung(neu().code).art == 'haushalt'
+              || !exists(/databases/$(database)/documents/haushalte/$(h)))));
+        allow delete: if (konto() && uid == ich()) || chef() || (h == 'urlaub' && wir())
+          || (h != 'urlaub' && drin(h) && get(/databases/$(database)/documents/haushalte/$(h)).data.inhaber == ich());
+      }
+
+      // Verschlüsselter Zugang zu Drive und Kalender: nur für das eigene Konto
+      match /zugang/{uid} {
+        allow read, write: if drin(h) && uid == ich();
+      }
+
+      match /{sammlung}/{id} {
+        allow read, write: if drin(h) && sammlung in ['listen', 'einstellungen', 'konten'];
+      }
+    }
+
+    // Eigenes je Konto: gemerkter Haushalt, bei Gästen auch Vorlagen und Personen
+    match /urlaubgaeste/{uid}/{sammlung}/{id} {
+      allow read, write: if konto() && uid == ich() && sammlung in ['listen', 'einstellungen'];
+    }
+
+    // ===== Reisen =====
+    // Wer zu einer Reise eingeladen ist, darf sie planen, aber nicht bestimmen, wer noch dabei ist
+    function gastDarf() {
+      return konto() && (
+        (mail() in resource.data.mitglieder && !geaendert().hasAny(['mitglieder', 'einladung', 'leitung', 'beitritt', 'haus']))
         // Beitreten: nur sich selbst und nur mit dem gültigen Code aus dem Link
         || (resource.data.einladung.size() >= 20 && neu().beitritt == resource.data.einladung
             && geaendert().hasOnly(['mitglieder', 'beitritt'])
@@ -33,21 +89,47 @@ service cloud.firestore {
         // Verlassen: nur sich selbst entfernen
         || (mail() in resource.data.mitglieder && geaendert().hasOnly(['mitglieder'])
             && neu().mitglieder == resource.data.mitglieder.removeAll([mail()])));
+    }
+    // Was unter einer Reise liegt. Fotos sind klein gerechnet, größer als 400 KB darf keines sein
+    function teil(s) { return s in ['punkte', 'listen', 'kosten', 'fahrzeiten', 'bilder']; }
+    function passt(s) { return s != 'bilder' || neu().b.size() <= 400000; }
 
-      match /{sammlung}/{id} {
+    // Reisen des ersten Haushalts
+    match /urlaubreisen/{reise} {
+      allow read: if drin('urlaub') || (konto() && mail() in resource.data.mitglieder);
+      allow create, delete: if drin('urlaub');
+      allow update: if drin('urlaub') || gastDarf();
+
+      match /{s}/{id} {
         function dabei() {
-          return konto() && sammlung in ['punkte', 'listen', 'kosten', 'fahrzeiten', 'bilder']
-            && mail() in get(/databases/$(database)/documents/urlaubreisen/$(reise)).data.mitglieder;
+          return teil(s) && (drin('urlaub')
+            || (konto() && mail() in get(/databases/$(database)/documents/urlaubreisen/$(reise)).data.mitglieder));
         }
         allow read, delete: if dabei();
-        // Fotos sind klein gerechnet, größer als 400 KB darf keines sein
-        allow create, update: if dabei() && (sammlung != 'bilder' || request.resource.data.b.size() <= 400000);
+        allow create, update: if dabei() && passt(s);
       }
     }
 
-    // Eigene Packlisten-Vorlagen und Personen eines Gastes
-    match /urlaubgaeste/{uid}/{sammlung}/{id} {
-      allow read, write: if konto() && request.auth.uid == uid && sammlung in ['listen', 'einstellungen'];
+    // Reisen aller anderen Haushalte. Der erste Haushalt sieht sie nur, wenn er eingeladen ist
+    match /freundereisen/{reise} {
+      allow read: if (konto() && mail() in resource.data.mitglieder)
+        || (konto() && resource.data.haus == meins() && drin(meins()));
+      allow create: if konto() && neu().haus == meins() && drin(meins());
+      allow update: if gastDarf()
+        || (konto() && resource.data.haus == meins() && neu().haus == resource.data.haus && drin(meins()));
+      allow delete: if konto() && resource.data.haus == meins() && drin(meins());
+
+      match /{s}/{id} {
+        function eltern() { return /databases/$(database)/documents/freundereisen/$(reise); }
+        function dabei() {
+          return teil(s) && konto() && (mail() in get(eltern()).data.mitglieder
+            || (get(eltern()).data.haus == meins() && drin(meins())));
+        }
+        allow read: if dabei();
+        // Ist die Reise schon gelöscht, dürfen übrige Fotos noch weg
+        allow delete: if dabei() || (konto() && s == 'bilder' && !exists(eltern()));
+        allow create, update: if dabei() && passt(s);
+      }
     }
   }
 }

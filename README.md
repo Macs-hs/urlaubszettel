@@ -6,7 +6,7 @@ Private App zum Planen von Reisen: Tagesplan, Karte mit Fahrzeiten, Packlisten, 
 - `uz.js`: Anmeldung und Daten über Firebase, Unterlagen über Google Drive, Termine über Google Kalender
 - `server/worker.js`: Cloudflare Worker, der Drive und Kalender dauerhaft verbunden hält, gemeinsam für Bürozettel und Urlaubszettel. Er speichert nichts und braucht `GOOGLE_ID`, `GOOGLE_GEHEIM`, `SCHLUESSEL`, `ERLAUBT`. Geheimnisse gehören nur nach Cloudflare, nie hierher
 - `config.js`: Zugangsdaten des Firebase-Projekts (nicht geheim). Eigenes Projekt, getrennt von den anderen Zettel-Apps
-- `firestore.rules`: Vorlage für die Zugriffsregeln, ohne echte Adressen. Der obere Teil gilt für den Haushalt, der untere für Gäste
+- `firestore.rules`: Vorlage für die Zugriffsregeln, ohne echte Adressen. Zwei Adressen eintragen, der Rest gilt für alle Haushalte und Gäste
 - `sw.js`, `manifest.webmanifest`: Installation und Start ohne Netz, schon angesehene Kartenstücke bleiben im Gerät
 - `leaflet/`: Kartenbibliothek Leaflet 1.9.4 (BSD-2-Clause)
 
@@ -18,8 +18,10 @@ Persönliche Reisedaten und Sicherungen gehören nicht in dieses Repository, es 
 
 ## Gemeinsam planen
 
-- Der Haushalt (die Adressen in den Regeln) sieht alle Reisen, legt sie an und lädt ein.
-- Eingeladene öffnen einen Link, melden sich mit Google an und sehen nur diese eine Reise. Dafür muss der untere Teil aus `firestore.rules` in Firebase stehen.
+- Jeder Haushalt sieht nur die eigenen Reisen, legt sie an und lädt Gäste zu einzelnen Reisen ein. Der erste Haushalt sind die zwei Adressen in den Regeln.
+- Neue Leute holt nur die erste Adresse in die App: Einstellungen, Haushalt und Einladungen. Ein Link gilt 14 Tage und für eine Person, entweder für einen eigenen Haushalt oder für einen bestehenden.
+- Drive dauerhaft und Kalender gibt es nur im ersten Haushalt, alle anderen verbinden Drive etwa stündlich neu.
+- Eingeladene öffnen einen Link, melden sich mit Google an und sehen nur diese eine Reise. Dafür müssen die Regeln aus `firestore.rules` in Firebase stehen.
 - Ein Link gilt für beliebig viele Personen, bis er abgeschaltet oder jemand entfernt wird. Wer schon dabei ist, bleibt beim Abschalten dabei.
 - Unterlagen in Drive sehen Eingeladene erst, wenn sie einzeln freigegeben werden. Die Dateinamen sehen sie.
 
