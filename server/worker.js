@@ -42,14 +42,25 @@ async function wer(req, env) {
   const jetzt = Date.now() / 1000;
   if (!Object.hasOwn(APPS, String(d.aud)) || d.iss !== 'https://securetoken.google.com/' + d.aud || !(d.exp > jetzt) || !(d.iat < jetzt + 300) || !d.sub) throw new Fehler('anmeldung', 401);
   const darf = env.ERLAUBT.toLowerCase().split(/[\s,;]+/).filter(Boolean);
-  if (d.email_verified !== true || !darf.includes(String(d.email).toLowerCase())) throw new Fehler('kein-konto', 403);
+  if (d.email_verified !== true) throw new Fehler('kein-konto', 403);
+  if (!darf.includes(String(d.email).toLowerCase())) { if (!await freund(t, d)) throw new Fehler('kein-konto', 403); return { uid: d.sub, app: d.aud, freund: true } }
   return { uid: d.sub, app: d.aud };
+}
+/* Freunde stehen nicht in ERLAUBT. Im Urlaubszettel zählt stattdessen, ob das Konto gerade zu einem Haushalt gehört. Gefragt wird
+   mit der Anmeldung der Person selbst, also gelten die Regeln der Datenbank. Wem der Zugang entzogen wird, der verliert auch das hier */
+async function freund(t, d) {
+  if (d.aud !== 'urlaubszettel' || !/^[\w-]{1,128}$/.test(d.sub)) return false;
+  const lies = async p => { const a = await fetch('https://firestore.googleapis.com/v1/projects/urlaubszettel/databases/(default)/documents/' + p, { headers: { Authorization: 'Bearer ' + t } }); return a.ok ? a.json() : null };
+  const h = (await lies('urlaubgaeste/' + d.sub + '/einstellungen/haushalt'))?.fields?.id?.stringValue || '';
+  return /^\w{1,64}$/.test(h) && !!(await lies('haushalte/' + h + '/mitglieder/' + d.sub))?.fields;
 }
 const google = (pfad, daten) => fetch('https://oauth2.googleapis.com/' + pfad, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(daten) });
 
 async function start(req, env, url) {
-  const { uid, app } = await wer(req, env), { d, mail, anderes } = await req.json().catch(() => ({}));
+  const { uid, app, freund } = await wer(req, env), { d, mail, anderes } = await req.json().catch(() => ({}));
   if (!Object.hasOwn(RECHTE, d || '')) throw new Fehler('ungueltig');
+  /* Der Kalender braucht heikle Rechte, den gibt es nur für die Adressen in ERLAUBT */
+  if (freund && d !== 'drive') throw new Fehler('kein-konto', 403);
   const pruef = b64(crypto.getRandomValues(new Uint8Array(32)));
   const q = new URLSearchParams({
     client_id: env.GOOGLE_ID, redirect_uri: url.origin + '/fertig', response_type: 'code', access_type: 'offline', hl: 'de',

@@ -283,8 +283,10 @@ window.UZ = (() => {
      Das Konto für Drive und Kalender darf ein anderes sein als das der Anmeldung. Darum läuft die Erlaubnis über eine
      zweite, kurzlebige Anmeldung, die die eigentliche nicht berührt. Sie gilt etwa eine Stunde und nur in diesem Fenster.
      Der Haushalt nutzt stattdessen die Cloudflare-Verbindung aus config.js, damit bleibt die Erlaubnis dauerhaft: Verschlüsselt
-     liegt sie unter zugang/, und nur der Worker kann daraus kurze Zugänge machen. Gäste und andere Haushalte verbinden ihr Drive weiter stündlich. */
-  const SERVER = String(window.UZ_SERVER || '').trim().replace(/\/+$/, ''), dauer = () => !!SERVER && hid === ERSTER;
+     liegt sie unter zugang/, und nur der Worker kann daraus kurze Zugänge machen. Das gilt für Drive in jedem Haushalt, beim Kalender nur im ersten. Gäste verbinden ihr Drive weiter stündlich. */
+  const SERVER = String(window.UZ_SERVER || '').trim().replace(/\/+$/, ''), kalGeht = () => !!SERVER && hid === ERSTER;
+  /* Kennt der Worker Freunde noch nicht, geht es für sie wie bisher stündlich */
+  let stuendlich = false; const dauer = () => !!SERVER && !!hid && !stuendlich;
   async function server(weg, daten) {
     let a; try { a = await fetch(SERVER + weg, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await user.getIdToken() }, body: JSON.stringify(daten) }) } catch { throw fehler('netz') }
     const j = await a.json().catch(() => ({})); if (!a.ok) throw fehler(j.f || 'server-' + a.status); return j;
@@ -310,9 +312,9 @@ window.UZ = (() => {
       trennen() { pass = null; sitz(null); v.beimTrennen() },
       async verbinden(anderes) {
         if (dauer()) {
-          const j = await server('/start', { d: kennung, mail: merk(key + '-mail') || '', anderes: !!anderes });
-          try { sessionStorage.setItem('uz-ort', location.hash) } catch { }
-          location.assign(j.url); return new Promise(() => { });
+          let j; try { j = await server('/start', { d: kennung, mail: merk(key + '-mail') || '', anderes: !!anderes }) }
+          catch (e) { if (hid === ERSTER || e.code === 'netz') throw e; stuendlich = true }
+          if (j) { try { sessionStorage.setItem('uz-ort', location.hash) } catch { } location.assign(j.url); return new Promise(() => { }) }
         }
         zweit ||= au.initializeAuth(ap.initializeApp(window.UZ_CONFIG, 'google'), { persistence: au.inMemoryPersistence, popupRedirectResolver: au.browserPopupRedirectResolver });
         zweit.languageCode = 'de';
@@ -386,7 +388,7 @@ window.UZ = (() => {
      Die App erkennt ihre Termine an einem unsichtbaren Kennzeichen und fasst nur diese an. */
   const KV = verbindung('kalender', ['calendar.events', 'calendar.calendarlist.readonly']), ort = (k, e) => `calendar/v3/calendars/${encodeURIComponent(k)}/events${e ? '/' + e : ''}`;
   const kalender = {
-    bereit: () => dauer() && KV.bereit(), get geht() { return dauer() }, verbinden: KV.verbinden, loesen: KV.loesen, get mail() { return KV.mail },
+    bereit: () => kalGeht() && KV.bereit(), get geht() { return kalGeht() }, verbinden: KV.verbinden, loesen: KV.loesen, get mail() { return KV.mail },
     liste: async () => ((await (await KV.ruf('calendar/v3/users/me/calendarList?minAccessRole=writer&maxResults=250')).json()).items || []).map(k => ({ id: k.id, name: k.summaryOverride || k.summary || k.id })),
     /* Einen Kalender auf den Stand der App bringen. soll: [{ key, termin, halt }]. halt: bestehenden Termin stehen lassen, keinen neuen anlegen. Vergangenes bleibt stehen */
     async abgleich(k, soll) {
