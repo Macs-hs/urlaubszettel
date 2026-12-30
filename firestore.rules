@@ -1,0 +1,53 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===== Haushalt: sieht und ändert alles =====
+    // Die echten Adressen nur in der Firebase-Konsole eintragen, nicht hier: Diese Datei ist öffentlich.
+    function haus() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['ADRESSE-1@gmail.com', 'ADRESSE-2@gmail.com'];
+    }
+    match /{document=**} {
+      allow read, write: if haus();
+    }
+
+    // ===== Urlaubszettel: Eingeladene sehen nur ihre Reisen =====
+    function konto() { return request.auth != null && request.auth.token.email_verified == true; }
+    function mail() { return request.auth.token.email; }
+
+    match /urlaubreisen/{reise} {
+      function neu() { return request.resource.data; }
+      function geaendert() { return neu().diff(resource.data).affectedKeys(); }
+
+      allow read: if konto() && mail() in resource.data.mitglieder;
+      allow update: if konto() && (
+        // Wer dabei ist, darf die Reise planen, aber nicht bestimmen, wer noch dabei ist
+        (mail() in resource.data.mitglieder && !geaendert().hasAny(['mitglieder', 'einladung', 'leitung', 'beitritt']))
+        // Beitreten: nur sich selbst und nur mit dem gültigen Code aus dem Link
+        || (resource.data.einladung.size() >= 20 && neu().beitritt == resource.data.einladung
+            && geaendert().hasOnly(['mitglieder', 'beitritt'])
+            && neu().mitglieder.size() <= 30
+            && neu().mitglieder.toSet() == resource.data.mitglieder.toSet().union([mail()].toSet()))
+        // Verlassen: nur sich selbst entfernen
+        || (mail() in resource.data.mitglieder && geaendert().hasOnly(['mitglieder'])
+            && neu().mitglieder == resource.data.mitglieder.removeAll([mail()])));
+
+      match /{sammlung}/{id} {
+        function dabei() {
+          return konto() && sammlung in ['punkte', 'listen', 'kosten', 'fahrzeiten', 'bilder']
+            && mail() in get(/databases/$(database)/documents/urlaubreisen/$(reise)).data.mitglieder;
+        }
+        allow read, delete: if dabei();
+        // Fotos sind klein gerechnet, größer als 400 KB darf keines sein
+        allow create, update: if dabei() && (sammlung != 'bilder' || request.resource.data.b.size() <= 400000);
+      }
+    }
+
+    // Eigene Packlisten-Vorlagen und Personen eines Gastes
+    match /urlaubgaeste/{uid}/{sammlung}/{id} {
+      allow read, write: if konto() && request.auth.uid == uid && sammlung in ['listen', 'einstellungen'];
+    }
+  }
+}

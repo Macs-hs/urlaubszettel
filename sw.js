@@ -1,0 +1,37 @@
+/* Damit die App auch ohne Netz startet. Neue Fassungen kommen beim nächsten Öffnen mit Netz von selbst.
+   Alle Namen beginnen mit uz-, weil sich mehrere Apps diese Adresse teilen. */
+const APP = 'uz-app-1', FREMD = 'uz-fremd-1', KARTE = 'uz-karte-1', BLEIBT = [APP, FREMD, KARTE];
+const DATEIEN = ['./', 'uz.js', 'leaflet/leaflet.js', 'leaflet/leaflet.css', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+self.addEventListener('install', e => e.waitUntil(caches.open(APP).then(c => c.addAll(DATEIEN.map(u => new Request(u, { cache: 'no-cache' })))).then(() => self.skipWaiting())));
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('uz-') && !BLEIBT.includes(n)).map(n => caches.delete(n)))).then(() => self.clients.claim())));
+self.addEventListener('fetch', e => {
+  const r = e.request, u = new URL(r.url);
+  if (r.method !== 'GET') return;
+  if (u.origin === location.origin) {
+    const k = r.mode === 'navigate' ? './' : r;
+    e.respondWith((async () => {
+      const c = await caches.open(APP), alt = await c.match(k, { ignoreSearch: true });
+      const neu = fetch(r.mode === 'navigate' ? './' : r, { cache: 'no-cache' }).then(a => { if (a.ok) c.put(k, a.clone()); return a });
+      if (!alt) return neu;
+      neu.catch(() => { });
+      return Promise.race([neu.then(a => a.ok ? a : alt, () => alt), new Promise(z => setTimeout(z, 3000, alt))]);
+    })());
+  } else if (/^https:\/\/(www\.gstatic\.com\/firebasejs\/|fonts\.gstatic\.com\/|fonts\.googleapis\.com\/)/.test(r.url)) {
+    e.respondWith((async () => {
+      const c = await caches.open(FREMD), alt = await c.match(r);
+      if (alt) return alt;
+      const a = await fetch(r); if (a.ok || a.type === 'opaque') c.put(r, a.clone()); return a;
+    })());
+  } else if (u.hostname === 'tile.openstreetmap.org') {
+    /* Schon angesehene Kartenstücke bleiben für unterwegs im Gerät, höchstens 800 */
+    e.respondWith((async () => {
+      const c = await caches.open(KARTE), alt = await c.match(r.url), frisch = alt && Date.now() - Date.parse(alt.headers.get('date') || 0) < 14 * 864e5;
+      if (frisch) return alt;
+      try {
+        const a = await fetch(r);
+        if (a.ok && a.type === 'cors') { await c.put(r.url, a.clone()); if (Math.random() < .03) { const k = await c.keys(); for (const q of k.slice(0, Math.max(0, k.length - 800))) c.delete(q) } }
+        return a;
+      } catch (f) { if (alt) return alt; throw f }
+    })());
+  }
+});
