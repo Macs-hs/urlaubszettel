@@ -7,3 +7,5 @@ window.UZ_CONFIG = {
   messagingSenderId: "358915825262",
   appId: "1:358915825262:web:35af9f1aa75d8b19a0907f"
 };
+/* Cloudflare-Verbindung (server/worker.js), gemeinsam mit dem Bürozettel. Leer: Drive wird etwa stündlich neu verbunden, Kalender geht dann nicht. */
+window.UZ_SERVER = "https://buerozettel.macsstudios.workers.dev";

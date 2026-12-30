@@ -1,4 +1,4 @@
-/* Verbindung zu Firebase (Anmeldung und Daten) und Google Drive (Unterlagen). Die App selbst steht in index.html.
+/* Verbindung zu Firebase (Anmeldung und Daten) Google Drive (Unterlagen) und Google Kalender. Die App selbst steht in index.html.
    Bereiche in der Datenbank:
    urlaubreisen/REISE mit punkte, listen, kosten, fahrzeiten darunter, lesbar für den Haushalt und Eingeladene,
    haushalte/urlaub für Vorlagen und Personen des Haushalts, urlaubgaeste/KONTO für Vorlagen von Gästen. */
@@ -15,6 +15,16 @@ window.UZ = (() => {
     if (m) { sessionStorage.setItem('uz-einladung', JSON.stringify([m[1], m[2]])); history.replaceState(null, '', location.pathname) }
     einladung = JSON.parse(sessionStorage.getItem('uz-einladung'));
   } catch { }
+
+  /* Rückkehr von Google nach dem Verbinden: Das Ergebnis steht hinter dem # und kommt sofort aus der Adresse heraus */
+  let rueck = null;
+  try {
+    const m = /^#verbunden=([\w-]+)$/.exec(location.hash);
+    if (m) { sessionStorage.setItem('uz-rueck', new TextDecoder().decode(Uint8Array.from(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))); history.replaceState(null, '', location.pathname + (sessionStorage.getItem('uz-ort') || '')) }
+    rueck = JSON.parse(sessionStorage.getItem('uz-rueck'));
+  } catch { }
+  addEventListener('pageshow', e => { if (e.persisted && merkS('uz-ort') !== null) location.reload() });
+  const merkS = k => { try { return sessionStorage.getItem(k) } catch { return null } };
 
   /* ---------- Anmeldeseite ---------- */
   const box = document.createElement('div');
@@ -103,7 +113,7 @@ window.UZ = (() => {
   const liste = s => ({ metadata: meta(s), docs: s.docs.map(eins) });
   /* Reisen liegen einzeln, damit man sie einzeln teilen kann. Für die App sieht es aus wie je eine große Sammlung */
   const TEILE = ['punkte', 'listen', 'kosten', 'fahrzeiten'], GESCHUETZT = ['mitglieder', 'einladung', 'leitung', 'beitritt'];
-  const reisen = new Map(), lager = Object.fromEntries(TEILE.map(c => [c, new Map()])), hoerer = {}; let reisenDa = false, laeuft = false, vorl = null;
+  const punkteFrisch = new Set(), reisen = new Map(), lager = Object.fromEntries(TEILE.map(c => [c, new Map()])), hoerer = {}; let reisenFrisch = false, reisenDa = false, laeuft = false, vorl = null;
   const dok = (id, d) => ({ id, exists: true, data: () => d }), melde = c => {
     if (!hoerer[c]) return;
     if (c === 'reisen') return hoerer.reisen[0]({ docs: [...reisen].map(([id, r]) => dok(id, r.d)) });
@@ -113,11 +123,12 @@ window.UZ = (() => {
   function reisenLos() {
     if (laeuft) return; laeuft = true; const C = fs.collection(store, REISE);
     horch(() => rolle === 'haus' ? C : fs.query(C, fs.where('mitglieder', 'array-contains', user.email)), liste, s => {
+      if (!s.metadata.fromCache) reisenFrisch = true;
       const jetzt = new Set(s.docs.map(d => d.id));
       for (const [id, r] of reisen) if (!jetzt.has(id)) { r.ab.forEach(f => f()); reisen.delete(id); for (const c of TEILE) lager[c].delete(id) }
       for (const d of s.docs) {
         const alt = reisen.get(d.id); if (alt) { alt.d = d.data(); continue }
-        reisen.set(d.id, { d: d.data(), ab: TEILE.map(c => horch(() => fs.collection(store, REISE, d.id, c), liste, q => { if (!reisen.has(d.id)) return; lager[c].set(d.id, new Map(q.docs.map(x => [x.id, x.data()]))); melde(c) }, () => { if (reisen.has(d.id) && !lager[c].has(d.id)) { lager[c].set(d.id, new Map()); melde(c) } })) });
+        reisen.set(d.id, { d: d.data(), ab: TEILE.map(c => horch(() => fs.collection(store, REISE, d.id, c), liste, q => { if (!reisen.has(d.id)) return; if (c === 'punkte' && !q.metadata.fromCache) punkteFrisch.add(d.id); lager[c].set(d.id, new Map(q.docs.map(x => [x.id, x.data()]))); melde(c) }, () => { if (reisen.has(d.id) && !lager[c].has(d.id)) { lager[c].set(d.id, new Map()); melde(c) } })) });
       }
       reisenDa = true; melde('reisen'); TEILE.forEach(melde);
     }, e => { if (e?.code === 'permission-denied') zu(); hoerer.reisen?.[1]?.(e) });
@@ -177,19 +188,38 @@ window.UZ = (() => {
   /* ---------- Google-Dienste ----------
      Das Konto für Drive und Kalender darf ein anderes sein als das der Anmeldung. Darum läuft die Erlaubnis über eine
      zweite, kurzlebige Anmeldung, die die eigentliche nicht berührt. Sie gilt etwa eine Stunde und nur in diesem Fenster.
-  */
+     Der Haushalt nutzt stattdessen die Cloudflare-Verbindung aus config.js, damit bleibt die Erlaubnis dauerhaft: Verschlüsselt
+     liegt sie unter zugang/, und nur der Worker kann daraus kurze Zugänge machen. Gäste verbinden ihr Drive weiter stündlich. */
+  const SERVER = String(window.UZ_SERVER || '').trim().replace(/\/+$/, ''), dauer = () => !!SERVER && rolle === 'haus';
+  async function server(weg, daten) {
+    let a; try { a = await fetch(SERVER + weg, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await user.getIdToken() }, body: JSON.stringify(daten) }) } catch { throw fehler('netz') }
+    const j = await a.json().catch(() => ({})); if (!a.ok) throw fehler(j.f || 'server-' + a.status); return j;
+  }
   const API = 'https://www.googleapis.com/', ORDNER = 'application/vnd.google-apps.folder';
   const fehler = (code, message = '') => Object.assign(new Error(message || code), { code }), warte = ms => new Promise(r => setTimeout(r, ms));
   let zweit = null;
   function verbindung(kennung, rechte) {
     const key = 'uz-' + kennung, sitz = v => { try { return v === undefined ? JSON.parse(sessionStorage.getItem(key)) : v ? sessionStorage.setItem(key, JSON.stringify(v)) : sessionStorage.removeItem(key) } catch { return null } };
-    let pass = sitz() || null;
+    let pass = sitz() || null, fest = null, holt = null;
     const gilt = () => !!pass && pass.bis > Date.now();
+    const holen = () => holt ||= (async () => {
+      const c = fest.c; try { const j = await server('/token', { c }); if (fest?.c !== c) return; pass = { t: j.t, mail: j.mail, bis: Date.now() + (j.sek - 300) * 1000 }; sitz(pass) }
+      catch (e) { if (!['weg', 'ungueltig'].includes(e.code)) throw e; zugangSetzen(kennung, null).catch(() => { }); v.setz(null); throw fehler('neu-verbinden') }
+    })().finally(() => holt = null);
     const v = {
-      bereit: gilt, get mail() { return pass?.mail || '' },
+      bereit: () => gilt() || !!fest, get mail() { return fest?.mail || pass?.mail || '' },
+      /* Dauerhaften Zugang übernehmen oder vergessen */
+      setz(z) { if (z?.c === fest?.c) return false; if (fest || (z && pass?.mail !== z.mail)) v.trennen(); fest = z || null; return true },
+      /* Nur hier vergessen. Bei Google widerrufen würde auch den Bürozettel abhängen, der dieselbe Freigabe nutzt */
+      async loesen() { await zugangSetzen(kennung, null); v.setz(null); v.trennen() },
       beimTrennen: () => { },
       trennen() { pass = null; sitz(null); v.beimTrennen() },
       async verbinden(anderes) {
+        if (dauer()) {
+          const j = await server('/start', { d: kennung, mail: merk(key + '-mail') || '', anderes: !!anderes });
+          try { sessionStorage.setItem('uz-ort', location.hash) } catch { }
+          location.assign(j.url); return new Promise(() => { });
+        }
         zweit ||= au.initializeAuth(ap.initializeApp(window.UZ_CONFIG, 'google'), { persistence: au.inMemoryPersistence, popupRedirectResolver: au.browserPopupRedirectResolver });
         zweit.languageCode = 'de';
         const p = new au.GoogleAuthProvider(), mail = merk(key + '-mail'); rechte.forEach(q => p.addScope('https://www.googleapis.com/auth/' + q));
@@ -201,11 +231,11 @@ window.UZ = (() => {
       },
       async ruf(url, o = {}) {
         for (let n = 0; ; n++) {
-          if (!gilt()) { throw fehler('neu-verbinden') }
+          if (!gilt()) { if (!fest) throw fehler('neu-verbinden'); await holen(); if (!gilt()) throw fehler('neu-verbinden') }
           let a; try { a = await fetch(url.startsWith('http') ? url : API + url, { ...o, headers: { Authorization: 'Bearer ' + pass.t, ...o.headers } }) } catch { throw fehler('netz') }
           if (a.ok) return a;
           const j = await a.json().catch(() => null), g = JSON.stringify(j?.error || '');
-          if (a.status === 401) { v.trennen(); throw fehler('neu-verbinden') }
+          if (a.status === 401) { v.trennen(); if (fest && n < 1) continue; throw fehler('neu-verbinden') }
           if (/accessNotConfigured|SERVICE_DISABLED/.test(g)) throw fehler('api-aus');
           if (/insufficientPermissions|insufficient authentication scopes|SCOPE_INSUFFICIENT/i.test(g)) { v.trennen(); throw fehler('kein-zugriff') }
           if (/storageQuotaExceeded/.test(g)) throw fehler('voll');
@@ -216,6 +246,10 @@ window.UZ = (() => {
     };
     return v;
   }
+
+  /* Dauerhafte Zugänge dieses Kontos, verschlüsselt. Sie nützen nur diesem Konto zusammen mit dem Worker */
+  let zugang = {}, beiZugang = () => { }, zugangDa; const zugangBereit = new Promise(r => zugangDa = r);
+  const zugangSetzen = (d, z) => { if (!dauer()) return Promise.resolve(); const n = { ...zugang }; if (z) n[d] = z; else delete n[d]; zugang = n; return db.doc('zugang/' + user.uid).set(n) };
 
   /* ---------- Google Drive ---------- */
   const DV = verbindung('drive', ['drive.file']), ruf = DV.ruf, ordner = new Map(); let konten = [];
@@ -249,11 +283,45 @@ window.UZ = (() => {
   }
   const fehlt = f => f.von && DV.bereit() && f.von === DV.mail && konten.some(m => m !== f.von && !f.fuer?.includes(m));
   const drive = {
-    bereit: DV.bereit, verbinden: DV.verbinden, trennen: DV.trennen, teilen, fehlt, upload: hochladen, get mail() { return DV.mail },
+    bereit: DV.bereit, verbinden: DV.verbinden, trennen: DV.trennen, loesen: DV.loesen, get dauer() { return dauer() }, teilen, fehlt, upload: hochladen, get mail() { return DV.mail },
     /* In den Papierkorb, nicht endgültig */
     delete: id => ruf('drive/v3/files/' + encodeURIComponent(id), { ...json({ trashed: true }), method: 'PATCH' }),
     link: id => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view` + (user?.email ? '?authuser=' + encodeURIComponent(user.email) : '')
   };
+  /* ---------- Google Kalender ----------
+     Die App erkennt ihre Termine an einem unsichtbaren Kennzeichen und fasst nur diese an. */
+  const KV = verbindung('kalender', ['calendar.events', 'calendar.calendarlist.readonly']), ort = (k, e) => `calendar/v3/calendars/${encodeURIComponent(k)}/events${e ? '/' + e : ''}`;
+  const kalender = {
+    bereit: () => dauer() && KV.bereit(), get geht() { return dauer() }, verbinden: KV.verbinden, loesen: KV.loesen, get mail() { return KV.mail },
+    liste: async () => ((await (await KV.ruf('calendar/v3/users/me/calendarList?minAccessRole=writer&maxResults=250')).json()).items || []).map(k => ({ id: k.id, name: k.summaryOverride || k.summary || k.id })),
+    /* Einen Kalender auf den Stand der App bringen. soll: [{ key, termin, halt }]. halt: bestehenden Termin stehen lassen, keinen neuen anlegen. Vergangenes bleibt stehen */
+    async abgleich(k, soll) {
+      const ist = new Map(), von = new Date(); von.setHours(0, 0, 0, 0);
+      const h16 = async t => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].slice(0, 20).map(b => b.toString(16).padStart(2, '0')).join('');
+      for (let seite = ''; seite !== null;) {
+        const j = await (await KV.ruf(ort(k) + '?' + new URLSearchParams({ privateExtendedProperty: 'uz=reise', timeMin: von.toISOString(), singleEvents: 'true', maxResults: '2500', fields: 'nextPageToken,items(id,extendedProperties)', ...(seite && { pageToken: seite }) }))).json();
+        for (const e of j.items || []) ist.set(e.id, e.extendedProperties?.private?.h); seite = j.nextPageToken || null;
+      }
+      let n = 0;
+      for (const { key, termin, halt } of soll) {
+        const id = 'ur' + await h16(key), h = await h16(JSON.stringify(termin)), da = ist.has(id), gleich = da && ist.get(id) === h; ist.delete(id); if (gleich || halt) continue;
+        const t = { ...termin, status: 'confirmed', extendedProperties: { private: { uz: 'reise', h } } }, neu = () => KV.ruf(ort(k, id), { ...json(t), method: 'PUT' });
+        if (da) await neu(); else try { await KV.ruf(ort(k), json({ ...t, id })) } catch (e) { if (e.code !== 'google-409') throw e; await neu() }
+        n++;
+      }
+      for (const id of ist.keys()) { try { await KV.ruf(ort(k, id), { method: 'DELETE' }) } catch (e) { if (!/google-4(04|10)/.test(e.code)) throw e } n++ }
+      return n;
+    }
+  };
+  da.then(() => { if (dauer()) db.doc('zugang/' + user.uid).onSnapshot(s => {
+    zugang = s.exists ? s.data() : {}; const neu = [DV.setz(zugang.drive), KV.setz(zugang.kalender)].some(Boolean);
+    if (!s.metadata.fromCache) zugangDa(); if (neu) beiZugang();
+  }, () => { }) });
+  /* Ergebnis der Rückkehr: null, { d } oder { d, f } */
+  const rueckkehr = !rueck ? Promise.resolve(null) : da.then(() => { try { sessionStorage.removeItem('uz-rueck'); sessionStorage.removeItem('uz-ort') } catch { } return dauer() ? zugangBereit : null }).then(async () => {
+    const { d, c, mail, f } = rueck; if (f || !c || !dauer()) return { d, f: f || 'google' };
+    try { const j = await server('/token', { c }); if (j.d !== d) throw fehler('ungueltig'); await zugangSetzen(d, { c, mail }); (d === 'drive' ? DV : KV).setz({ c, mail }); merk('uz-' + d + '-mail', mail); return { d } } catch (e) { return { d, f: e.code || 'google' } }
+  });
   /* Wer die App nutzen darf, trägt sich hier selbst ein, damit Anhänge für alle freigegeben werden können */
   da.then(() => { if (rolle !== 'haus') return; let da = false; db.collection('konten').onSnapshot(s => {
     konten = [...new Set(s.docs.map(d => String(d.data().mail || '')).filter(Boolean))];
@@ -262,7 +330,7 @@ window.UZ = (() => {
 
   /* ---------- Abmelden und Installieren ---------- */
   async function abmelden() {
-    gesperrt = true; DV.trennen(); await au.signOut(auth);
+    gesperrt = true; DV.trennen(); KV.trennen(); await au.signOut(auth);
     try { await fs.terminate(store); await fs.clearIndexedDbPersistence(store) } catch { }
     location.reload();
   }
@@ -272,7 +340,7 @@ window.UZ = (() => {
   document.body.append(box); tor('Einen Moment …'); start();
   return {
     use: async n => { if (n === 'db') { await da; return db } return n === 'downloads' ? downloads : null },
-    karten: true, drive, bilder, einladen, get gast() { return rolle === 'gast' }, get meldung() { return meldung }, abmelden, get mail() { return user?.email || '' }, get installierbar() { return !!install },
+    karten: true, drive, kalender, rueckkehr, set beiZugang(f) { beiZugang = f }, get frisch() { return reisenFrisch && [...reisen.keys()].every(r => punkteFrisch.has(r)) }, bilder, einladen, get gast() { return rolle === 'gast' }, get meldung() { return meldung }, abmelden, get mail() { return user?.email || '' }, get installierbar() { return !!install },
     installieren: async () => { const i = install; install = null; await i?.prompt() }
   };
 })();

@@ -3,7 +3,8 @@
 Private App zum Planen von Reisen: Tagesplan, Karte mit Fahrzeiten, Packlisten, Kosten und Unterlagen. Hier liegt nur der Programmcode. Die Daten liegen in Firebase und sind nur nach Anmeldung mit einem freigeschalteten Google-Konto lesbar.
 
 - `index.html`: die App
-- `uz.js`: Anmeldung und Daten über Firebase, Unterlagen über Google Drive
+- `uz.js`: Anmeldung und Daten über Firebase, Unterlagen über Google Drive, Termine über Google Kalender
+- `server/worker.js`: Cloudflare Worker, der Drive und Kalender dauerhaft verbunden hält, gemeinsam für Bürozettel und Urlaubszettel. Er speichert nichts und braucht `GOOGLE_ID`, `GOOGLE_GEHEIM`, `SCHLUESSEL`, `ERLAUBT`. Geheimnisse gehören nur nach Cloudflare, nie hierher
 - `config.js`: Zugangsdaten des Firebase-Projekts (nicht geheim). Eigenes Projekt, getrennt von den anderen Zettel-Apps
 - `firestore.rules`: Vorlage für die Zugriffsregeln, ohne echte Adressen. Der obere Teil gilt für den Haushalt, der untere für Gäste
 - `sw.js`, `manifest.webmanifest`: Installation und Start ohne Netz, schon angesehene Kartenstücke bleiben im Gerät
@@ -29,3 +30,7 @@ Ein Titelbild je Eintrag, auf höchstens 1200 Pixel und höchstens 380 KB verkle
 ## Ablauf und Reisearten
 
 Vor der Reise sammelt man Ideen, unterwegs wandern sie mit „Heute erlebt“ in den Verlauf. Die Reiseart gibt Fortbewegung und Planungsweise vor: fester Ort mit Wegen ab der Unterkunft oder von Ort zu Ort mit Route. Beides lässt sich je Reise umstellen. Kurze Google-Maps-Links (`maps.app.goo.gl`) enthalten keine Position, die App speichert sie und sucht den Ort über den Namen.
+
+## Google Kalender
+
+Ist ein Kalender gewählt, überträgt die App Reisen, feste Termine und auf Wunsch Unterkünfte, solange sie offen ist. Sie ändert nur Termine, die sie selbst angelegt hat, und nichts Vergangenes. Ideen und unterwegs Erlebtes bleiben in der App.
