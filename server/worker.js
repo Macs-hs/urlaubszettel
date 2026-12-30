@@ -43,7 +43,7 @@ async function wer(req, env) {
   if (!Object.hasOwn(APPS, String(d.aud)) || d.iss !== 'https://securetoken.google.com/' + d.aud || !(d.exp > jetzt) || !(d.iat < jetzt + 300) || !d.sub) throw new Fehler('anmeldung', 401);
   const darf = env.ERLAUBT.toLowerCase().split(/[\s,;]+/).filter(Boolean);
   if (d.email_verified !== true) throw new Fehler('kein-konto', 403);
-  if (!darf.includes(String(d.email).toLowerCase())) { if (!await freund(t, d)) throw new Fehler('kein-konto', 403); return { uid: d.sub, app: d.aud, freund: true } }
+  if (!darf.includes(String(d.email).toLowerCase())) { if (!await freund(t, d)) throw new Fehler('kein-konto', 403); return { uid: d.sub, app: d.aud } }
   return { uid: d.sub, app: d.aud };
 }
 /* Freunde stehen nicht in ERLAUBT. Im Urlaubszettel zählt stattdessen, ob das Konto gerade zu einem Haushalt gehört. Gefragt wird
@@ -57,10 +57,8 @@ async function freund(t, d) {
 const google = (pfad, daten) => fetch('https://oauth2.googleapis.com/' + pfad, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(daten) });
 
 async function start(req, env, url) {
-  const { uid, app, freund } = await wer(req, env), { d, mail, anderes } = await req.json().catch(() => ({}));
+  const { uid, app } = await wer(req, env), { d, mail, anderes } = await req.json().catch(() => ({}));
   if (!Object.hasOwn(RECHTE, d || '')) throw new Fehler('ungueltig');
-  /* Der Kalender braucht heikle Rechte, den gibt es nur für die Adressen in ERLAUBT */
-  if (freund && d !== 'drive') throw new Fehler('kein-konto', 403);
   const pruef = b64(crypto.getRandomValues(new Uint8Array(32)));
   const q = new URLSearchParams({
     client_id: env.GOOGLE_ID, redirect_uri: url.origin + '/fertig', response_type: 'code', access_type: 'offline', hl: 'de',

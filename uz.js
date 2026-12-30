@@ -283,8 +283,8 @@ window.UZ = (() => {
      Das Konto für Drive und Kalender darf ein anderes sein als das der Anmeldung. Darum läuft die Erlaubnis über eine
      zweite, kurzlebige Anmeldung, die die eigentliche nicht berührt. Sie gilt etwa eine Stunde und nur in diesem Fenster.
      Der Haushalt nutzt stattdessen die Cloudflare-Verbindung aus config.js, damit bleibt die Erlaubnis dauerhaft: Verschlüsselt
-     liegt sie unter zugang/, und nur der Worker kann daraus kurze Zugänge machen. Das gilt für Drive in jedem Haushalt, beim Kalender nur im ersten. Gäste verbinden ihr Drive weiter stündlich. */
-  const SERVER = String(window.UZ_SERVER || '').trim().replace(/\/+$/, ''), kalGeht = () => !!SERVER && hid === ERSTER;
+     liegt sie unter zugang/, und nur der Worker kann daraus kurze Zugänge machen. Das gilt für Drive und Kalender in jedem Haushalt. Gäste verbinden ihr Drive weiter stündlich. */
+  const SERVER = String(window.UZ_SERVER || '').trim().replace(/\/+$/, ''), kalGeht = () => !!SERVER && !!hid;
   /* Kennt der Worker Freunde noch nicht, geht es für sie wie bisher stündlich */
   let stuendlich = false; const dauer = () => !!SERVER && !!hid && !stuendlich;
   async function server(weg, daten) {
@@ -313,7 +313,7 @@ window.UZ = (() => {
       async verbinden(anderes) {
         if (dauer()) {
           let j; try { j = await server('/start', { d: kennung, mail: merk(key + '-mail') || '', anderes: !!anderes }) }
-          catch (e) { if (hid === ERSTER || e.code === 'netz') throw e; stuendlich = true }
+          catch (e) { if (hid === ERSTER || e.code === 'netz' || kennung !== 'drive') throw e; stuendlich = true }
           if (j) { try { sessionStorage.setItem('uz-ort', location.hash) } catch { } location.assign(j.url); return new Promise(() => { }) }
         }
         zweit ||= au.initializeAuth(ap.initializeApp(window.UZ_CONFIG, 'google'), { persistence: au.inMemoryPersistence, popupRedirectResolver: au.browserPopupRedirectResolver });

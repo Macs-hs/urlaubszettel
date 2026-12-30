@@ -20,7 +20,7 @@ Persönliche Reisedaten und Sicherungen gehören nicht in dieses Repository, es 
 
 - Jeder Haushalt sieht nur die eigenen Reisen, legt sie an und lädt Gäste zu einzelnen Reisen ein. Der erste Haushalt sind die zwei Adressen in den Regeln.
 - Neue Leute holt nur die erste Adresse in die App: Einstellungen, Haushalt und Einladungen. Ein Link gilt 14 Tage und für eine Person, entweder für einen eigenen Haushalt oder für einen bestehenden.
-- Drive bleibt in jedem Haushalt dauerhaft verbunden. Der Worker prüft dafür in Firebase, ob das Konto zu einem Haushalt gehört, Freunde müssen nicht in `ERLAUBT` stehen. Den Kalender gibt es nur im ersten Haushalt, Gäste einzelner Reisen verbinden Drive etwa stündlich neu.
+- Drive und Kalender bleiben in jedem Haushalt dauerhaft verbunden. Der Worker prüft dafür in Firebase, ob das Konto zu einem Haushalt gehört, Freunde müssen nicht in `ERLAUBT` stehen. Gäste einzelner Reisen haben keinen Kalender und verbinden Drive etwa stündlich neu.
 - Damit Verbindungen länger als 7 Tage halten, muss die App in der Google Cloud Console unter Zielgruppe auf „In Produktion“ stehen.
 - Eingeladene öffnen einen Link, melden sich mit Google an und sehen nur diese eine Reise. Dafür müssen die Regeln aus `firestore.rules` in Firebase stehen.
 - Ein Link gilt für beliebig viele Personen, bis er abgeschaltet oder jemand entfernt wird. Wer schon dabei ist, bleibt beim Abschalten dabei.
