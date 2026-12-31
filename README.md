@@ -4,7 +4,7 @@ Private App zum Planen von Reisen: Tagesplan, Karte mit Fahrzeiten, Packlisten, 
 
 - `index.html`: die App
 - `uz.js`: Anmeldung und Daten über Firebase, Unterlagen über Google Drive, Termine über Google Kalender
-- `server/worker.js`: Cloudflare Worker, der Drive und Kalender dauerhaft verbunden hält, gemeinsam für Bürozettel und Urlaubszettel. Er speichert nichts und braucht `GOOGLE_ID`, `GOOGLE_GEHEIM`, `SCHLUESSEL`, `ERLAUBT`. Geheimnisse gehören nur nach Cloudflare, nie hierher
+- `server/worker.js`: Cloudflare Worker, der Drive und Kalender dauerhaft verbunden hält. Er speichert nichts und braucht `GOOGLE_ID`, `GOOGLE_GEHEIM`, `SCHLUESSEL`, `ERLAUBT`. Geheimnisse gehören nur nach Cloudflare, nie hierher
 - `config.js`: Zugangsdaten des Firebase-Projekts (nicht geheim). Eigenes Projekt, getrennt von den anderen Zettel-Apps
 - `firestore.rules`: Vorlage für die Zugriffsregeln, ohne echte Adressen. Zwei Adressen eintragen, der Rest gilt für alle Haushalte und Gäste
 - `sw.js`, `manifest.webmanifest`: Installation und Start ohne Netz, schon angesehene Kartenstücke bleiben im Gerät

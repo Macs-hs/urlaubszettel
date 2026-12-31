@@ -1,11 +1,10 @@
-/* Zettel-Verbindung: hält Google Drive und Google Kalender dauerhaft verbunden, für Bürozettel und Urlaubszettel.
+/* Urlaubszettel-Verbindung: hält Google Drive und Google Kalender dauerhaft verbunden.
    Läuft als Cloudflare Worker und speichert nichts. Der dauerhafte Zugang wird hier verschlüsselt und liegt nur
    verschlüsselt in der Datenbank der App. Lesen kann ihn allein dieser Worker, und nur für das Konto und die App, zu denen er gehört.
    Einzustellen unter Settings → Variables and Secrets: GOOGLE_ID, GOOGLE_GEHEIM, SCHLUESSEL, ERLAUBT. */
 /* Firebase-Projekt → Adresse der App */
-const APPS = { buerozettel: 'https://macs-hs.github.io/buerozettel/', urlaubszettel: 'https://macs-hs.github.io/urlaubszettel/' };
-/* Zugänge aus der ersten Fassung tragen keine App, sie gehören zum Bürozettel */
-const ERSTE = 'buerozettel', adresse = (env, app) => (app === ERSTE && env.APP) || APPS[app] || APPS[ERSTE];
+const APPS = { urlaubszettel: 'https://macs-hs.github.io/urlaubszettel/' };
+const ERSTE = 'urlaubszettel', adresse = (env, app) => (app === ERSTE && env.APP) || APPS[app] || APPS[ERSTE];
 const RECHTE = { drive: ['drive.file'], kalender: ['calendar.events', 'calendar.calendarlist.readonly'] };
 const PFLICHT = ['GOOGLE_ID', 'GOOGLE_GEHEIM', 'SCHLUESSEL', 'ERLAUBT'];
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -85,7 +84,7 @@ async function fertig(env, url) {
 }
 async function token(req, env, weg) {
   const { uid, app } = await wer(req, env), { c } = await req.json().catch(() => ({})), z = await auf(env, 'zugang', c);
-  if (z.uid !== uid || (z.app || ERSTE) !== app) throw new Fehler('ungueltig', 403);
+  if (z.uid !== uid || z.app !== app) throw new Fehler('ungueltig', 403);
   if (weg) { await google('revoke', { token: z.r }).catch(() => { }); return { ok: true } }
   const a = await google('token', { client_id: env.GOOGLE_ID, client_secret: env.GOOGLE_GEHEIM, refresh_token: z.r, grant_type: 'refresh_token' }), j = await a.json().catch(() => ({}));
   if (!a.ok) throw new Fehler(j.error === 'invalid_grant' ? 'weg' : j.error === 'invalid_client' ? 'geheimnis' : 'google', j.error === 'invalid_grant' ? 410 : 502);
@@ -99,7 +98,7 @@ export default {
     const antwort = (o, status = 200) => Response.json(o, { status, headers: kopf });
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: kopf });
     const fehlt = PFLICHT.filter(k => !String(env[k] || '').trim() || (k === 'SCHLUESSEL' && env[k].length < 32));
-    if (req.method === 'GET' && url.pathname === '/') return new Response(fehlt.length ? 'Fast fertig. Es fehlt noch oder ist zu kurz: ' + fehlt.join(', ') : 'Die Zettel-Verbindung ist fertig eingerichtet, für Bürozettel und Urlaubszettel.', { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+    if (req.method === 'GET' && url.pathname === '/') return new Response(fehlt.length ? 'Fast fertig. Es fehlt noch oder ist zu kurz: ' + fehlt.join(', ') : 'Die Urlaubszettel-Verbindung ist fertig eingerichtet.', { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
     if (fehlt.length) return antwort({ f: 'einrichtung' }, 500);
     if (req.method === 'GET' && url.pathname === '/fertig') return fertig(env, url);
     try {
